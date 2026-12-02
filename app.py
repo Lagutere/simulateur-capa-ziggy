@@ -205,6 +205,15 @@ st.markdown(f"""
     table.reco {{ border-collapse: separate; border-spacing: 3px; width: 100%; font-family: sans-serif; }}
     table.reco th {{ background: {VERT_ZIGGY}; color: white; padding: 6px 4px; border-radius: 4px; font-size: 0.85em; }}
     table.reco td {{ text-align: center; padding: 4px 2px; border-radius: 4px; font-size: 0.9em; }}
+    .st-key-grille [data-testid="stNumberInput"] button {{ display: none; }}
+    .st-key-grille [data-testid="stVerticalBlock"] {{ gap: 0.25rem; }}
+    .st-key-grille [data-testid="stHorizontalBlock"] {{ align-items: center; }}
+    .st-key-grille input {{ text-align: right; font-size: 0.95em; padding-right: 8px; }}
+    .st-key-grille [data-testid="stNumberInputContainer"] {{ border-radius: 6px; }}
+    .grid-head {{ background: {VERT_ZIGGY}; color: white; font-weight: bold; font-size: 0.78em; text-align: center;
+                  padding: 6px 2px; border-radius: 5px; white-space: nowrap; overflow: hidden; }}
+    .grid-cell {{ height: 40px; display: flex; align-items: center; font-size: 0.92em; color: #222; }}
+    .grid-poste {{ font-weight: bold; color: {VERT_ZIGGY}; white-space: nowrap; font-size: 0.88em; }}
     table.vis {{ border-collapse: collapse; width: 100%; font-family: sans-serif; margin: 6px 0 10px 0; }}
     table.vis th {{ background: #f1f5f2; color: {VERT_ZIGGY}; padding: 5px 4px; font-size: 0.8em; border-bottom: 2px solid #dfe8e2; }}
     table.vis td {{ text-align: right; padding: 5px 8px; font-size: 0.88em; border-bottom: 1px solid #f0f0f0; border-left: 1px solid #f5f5f5; }}
@@ -340,46 +349,7 @@ st.caption("Cliquez sur une case pour changer le nombre de personnes (décimales
            "La colonne ⏸️ correspond à la pause : rien n'y est produit.")
 
 
-def grid_df():
-    g = st.session_state.grid
-    return pd.DataFrame(
-        {lbl_heure(h): [g[p][str(h)] for p in POSTES] for h in HEURES},
-        index=[POSTES_LABELS[p] for p in POSTES],
-    )
-
-
-def on_grid_edit():
-    key = f"grid_editor_{st.session_state.grid_version}"
-    edits = st.session_state.get(key, {}).get("edited_rows", {})
-    for row_idx, changes in edits.items():
-        poste = POSTES[int(row_idx)]
-        for col, val in changes.items():
-            h = int(str(col).split("h")[0])
-            try:
-                st.session_state.grid[poste][str(h)] = max(0.0, float(val or 0))
-            except (TypeError, ValueError):
-                pass
-    st.session_state.grid_version += 1
-
-
-col_cfg = {
-    lbl_heure(h): st.column_config.NumberColumn(
-        label=(f"⏸️ {lbl_heure(h)}" if h == PAUSE else lbl_heure(h)),
-        min_value=0.0, step=0.1, format="%.1f", width="small",
-    )
-    for h in HEURES
-}
-grille_col, camembert_col = st.columns([6, 1.5])
-with grille_col:
-    st.data_editor(
-        grid_df(),
-        key=f"grid_editor_{st.session_state.grid_version}",
-        column_config=col_cfg,
-        on_change=on_grid_edit,
-        width="stretch",
-    )
-
-# --- Vue visuelle de la grille : barres de données proportionnelles (comme dans Excel) ---
+# --- Couleurs très légères des barres de données (comme dans Excel) ---
 COUL_LEGER = {
     "picking": "#fde6cc",   # orange très léger
     "multi": "#d4ebf8",     # bleu ciel très léger
@@ -387,40 +357,114 @@ COUL_LEGER = {
     "pal": "#eadcf2",       # violet très léger
     "ge": "#e3ece6", "ce": "#e3ece6", "resp": "#e3ece6",
 }
+COUL_POSTE = {"picking": C_PICK, "multi": C_MULTI, "bulk": C_BULK, "pal": C_PAL}
+TOLERANCE_TROP = 0.05  # au-delà de +5 % de capacité, on considère qu'il y a trop de monde
 
 
-def cellule_barre(v, vmax, coul, gras=False):
+def camembert_html(capa, cible, couleur_poste):
+    """Camembert capacité des effectifs / volume à faire."""
+    if cible <= 0:
+        coul = ROUGE if capa > 0.5 else "#999"
+        return (f"<div class='grid-cell' style='color:{coul};font-size:0.8em;'>"
+                f"{'trop : rien à faire' if capa > 0.5 else 'rien à faire'}</div>")
+    pct = max(0.0, min(100.0, capa / cible * 100))
+    if capa < cible - 0.5:
+        coul, etat, txt_coul = ROUGE, "▼ manque", ROUGE
+    elif capa > cible * (1 + TOLERANCE_TROP):
+        coul, etat, txt_coul = VERT_OK, "▲ trop", ROUGE
+    else:
+        coul, etat, txt_coul = VERT_OK, "✅", VERT_OK
+    return (
+        f"<div class='grid-cell' title='Capacité des effectifs : {fmt_n(capa)} colis pour {fmt_n(cible)} à faire' "
+        f"style='gap:6px;'>"
+        f"<div style='width:26px;height:26px;border-radius:50%;flex:0 0 26px;"
+        f"background:conic-gradient({coul} {pct:.1f}%, #e6e6e6 0);box-shadow:0 0 0 2px {couleur_poste};'></div>"
+        f"<span style='font-weight:bold;font-size:0.8em;color:#333;white-space:nowrap;'>"
+        f"<span style='color:{txt_coul};'>{fmt_n(capa)}</span> / {fmt_n(cible)} "
+        f"<span style='color:{txt_coul};'>{etat}</span></span></div>"
+    )
+
+
+def barre_html(v, vmax, coul, gras=True):
+    """Case non modifiable avec barre de données (totaux)."""
     if v <= 0:
-        return "<td style='color:#d9d9d9;'>0</td>"
+        return "<div class='grid-cell' style='justify-content:flex-end;color:#d9d9d9;'>0</div>"
     w = max(4.0, min(100.0, v / vmax * 100)) if vmax else 0
-    return (f"<td style='background:linear-gradient(90deg,{coul} {w:.0f}%,transparent {w:.0f}%);"
-            f"{'font-weight:bold;' if gras else ''}color:#222;'>{fmt_n(v, 1)}</td>")
+    return (f"<div class='grid-cell' style='justify-content:flex-end;padding-right:8px;border-radius:6px;"
+            f"background:linear-gradient(90deg,{coul} {w:.0f}%,transparent {w:.0f}%);"
+            f"{'font-weight:bold;' if gras else ''}'>{fmt_n(v, 1)}</div>")
 
 
-_g = st.session_state.grid
-hp = [h for h in HEURES]
-vmax_cell = max([_g[p][str(h)] for p in POSTES for h in hp] + [1])
-tot_poste = {p: sum(_g[p][str(h)] for h in hp if h != PAUSE) for p in POSTES}
+def on_cell_change(poste, h, key):
+    try:
+        st.session_state.grid[poste][str(h)] = max(0.0, float(st.session_state[key] or 0))
+    except (TypeError, ValueError):
+        pass
+
+
+g = st.session_state.grid
+v = st.session_state.grid_version
+vmax_cell = max([g[p][str(h)] for p in POSTES for h in HEURES if h != PAUSE] + [1])
+tot_poste = {p: sum(g[p][str(h)] for h in HEURES if h != PAUSE) for p in POSTES}
 vmax_tot = max(list(tot_poste.values()) + [1])
-tot_h = {h: sum(_g[p][str(h)] for p in POSTES) for h in hp}
-vmax_h = max(list(tot_h.values()) + [1])
+capa = {
+    "picking": sum(g["picking"][str(h)] for h in HEURES if h != PAUSE) * CAD_PICK,
+    "multi": sum(g["multi"][str(h)] for h in HEURES if h != PAUSE) * CAD_MULTI,
+    "bulk": sum(g["bulk"][str(h)] for h in HEURES if h != PAUSE) * CAD_BULK,
+    "pal": sum(g["pal"][str(h)] for h in HEURES if h != PAUSE) * CAD_PAL,
+}
+cibles = {"picking": NB_MULTI, "multi": NB_MULTI, "bulk": NB_BULK, "pal": NB_CMD}
 
-vis = ("<table class='vis'><tr><th style='text-align:left;'>Vue d'ensemble</th>"
-       + "".join(f"<th>{'⏸️ ' if h == PAUSE else ''}{lbl_heure(h)}</th>" for h in hp)
-       + "<th>Σ personnes·heure</th></tr>")
+# Style de chaque case : barre de données proportionnelle + 0 en filigrane
+css = []
 for p in POSTES:
-    vis += f"<tr><td class='poste'>{POSTES_LABELS[p]}</td>"
-    for h in hp:
+    for h in HEURES:
+        k = f"cell_{v}_{p}_{h}"
+        val = g[p][str(h)]
         if h == PAUSE:
-            vis += "<td style='background:#f3f3f3;color:#d9d9d9;'>pause</td>"
+            bg, fg = "#f3f3f3", "#d9d9d9"
+        elif val <= 0:
+            bg, fg = "white", "#d9d9d9"
         else:
-            vis += cellule_barre(_g[p][str(h)], vmax_cell, COUL_LEGER[p])
-    vis += cellule_barre(tot_poste[p], vmax_tot, COUL_LEGER[p], gras=True) + "</tr>"
-vis += "<tr><td class='poste'>Σ Total personnes</td>"
-for h in hp:
-    vis += cellule_barre(tot_h[h], vmax_h, "#dfe8e2", gras=True)
-vis += cellule_barre(sum(tot_poste.values()), sum(tot_poste.values()) or 1, "#dfe8e2", gras=True) + "</tr></table>"
-st.markdown(vis, unsafe_allow_html=True)
+            w = max(4.0, min(100.0, val / vmax_cell * 100))
+            bg, fg = f"linear-gradient(90deg,{COUL_LEGER[p]} {w:.0f}%,white {w:.0f}%)", "#222"
+        css.append(f".st-key-{k} [data-testid='stNumberInputContainer'] {{ background: {bg} !important; }}"
+                   f".st-key-{k} input {{ color: {fg} !important; -webkit-text-fill-color: {fg} !important; }}")
+st.markdown("<style>" + "\n".join(css) + "</style>", unsafe_allow_html=True)
+
+largeurs = [1.9] + [1] * len(HEURES) + [1.1, 1.9]
+with st.container(key="grille"):
+    # En-tête
+    cols = st.columns(largeurs, gap="small")
+    cols[0].markdown("<div class='grid-head' style='text-align:left;'>Poste</div>", unsafe_allow_html=True)
+    for c, h in zip(cols[1:], HEURES):
+        c.markdown(f"<div class='grid-head'>{'⏸️ ' if h == PAUSE else ''}{lbl_heure(h)}</div>", unsafe_allow_html=True)
+    cols[-2].markdown("<div class='grid-head'>Σ pers.·h</div>", unsafe_allow_html=True)
+    cols[-1].markdown("<div class='grid-head'>Capacité / à faire</div>", unsafe_allow_html=True)
+
+    # Une ligne par poste
+    for p in POSTES:
+        cols = st.columns(largeurs, gap="small")
+        cols[0].markdown(f"<div class='grid-cell grid-poste'>{POSTES_LABELS[p]}</div>", unsafe_allow_html=True)
+        for c, h in zip(cols[1:], HEURES):
+            k = f"cell_{v}_{p}_{h}"
+            c.number_input(lbl_heure(h), min_value=0.0, step=0.5, format="%.1f", value=float(g[p][str(h)]),
+                           key=k, label_visibility="collapsed", disabled=(h == PAUSE),
+                           on_change=on_cell_change, args=(p, h, k))
+        cols[-2].markdown(barre_html(tot_poste[p], vmax_tot, COUL_LEGER[p]), unsafe_allow_html=True)
+        if p in cibles:
+            cols[-1].markdown(camembert_html(capa[p], cibles[p], COUL_POSTE[p]), unsafe_allow_html=True)
+
+    # Ligne total personnes
+    tot_h = {h: sum(g[p][str(h)] for p in POSTES) for h in HEURES}
+    vmax_h = max(list(tot_h.values()) + [1])
+    cols = st.columns(largeurs, gap="small")
+    cols[0].markdown("<div class='grid-cell grid-poste'>Σ Total personnes</div>", unsafe_allow_html=True)
+    for c, h in zip(cols[1:], HEURES):
+        c.markdown(barre_html(0 if h == PAUSE else tot_h[h], vmax_h, "#dfe8e2"), unsafe_allow_html=True)
+    cols[-2].markdown(barre_html(sum(tot_poste.values()), sum(tot_poste.values()) or 1, "#dfe8e2"),
+                      unsafe_allow_html=True)
+
 
 # ==========================================================
 # 3. SIMULATION
@@ -537,58 +581,6 @@ for r in rows:
     renfort_par_heure[r["h"]] = max(0.0, min(manque, conseil - prevu))
 interim_pic = math.ceil(max(renfort_par_heure.values(), default=0) - 1e-6) if renfort_par_heure else 0
 NB_INTERIM = max(interim_volume, interim_pic)
-
-# ==========================================================
-# 3 bis. CAMEMBERTS "RÉALISÉ / À FAIRE" À DROITE DE LA GRILLE
-# (une ligne par poste, alignée sur les lignes de la grille)
-# ==========================================================
-TOLERANCE_TROP = 0.05  # au-delà de +5 % de capacité, on considère qu'il y a trop de monde
-
-
-def camembert_html(capa, cible, couleur_poste):
-    if cible <= 0:
-        coul = ROUGE if capa > 0.5 else "#999"
-        return (f"<div style='height:35px;line-height:35px;color:{coul};font-size:0.8em;'>"
-                f"{'trop : rien à faire' if capa > 0.5 else 'rien à faire'}</div>")
-    pct = max(0.0, min(100.0, capa / cible * 100))
-    if capa < cible - 0.5:
-        coul, etat, txt_coul = ROUGE, "▼ manque", ROUGE
-    elif capa > cible * (1 + TOLERANCE_TROP):
-        coul, etat, txt_coul = VERT_OK, "▲ trop", ROUGE
-    else:
-        coul, etat, txt_coul = VERT_OK, "✅", VERT_OK
-    capa_txt = f"<span style='color:{txt_coul};'>{fmt_n(capa)}</span>"
-    return (
-        f"<div title='Capacité des effectifs : {fmt_n(capa)} colis pour {fmt_n(cible)} à faire' "
-        f"style='height:35px;display:flex;align-items:center;gap:6px;'>"
-        f"<div style='width:26px;height:26px;border-radius:50%;flex:0 0 26px;"
-        f"background:conic-gradient({coul} {pct:.1f}%, #e6e6e6 0);"
-        f"box-shadow:0 0 0 2px {couleur_poste};'></div>"
-        f"<span style='font-weight:bold;font-size:0.82em;color:#333;white-space:nowrap;'>"
-        f"{capa_txt} / {fmt_n(cible)} <span style='color:{txt_coul};'>{etat}</span></span></div>"
-    )
-
-
-def capacite(poste, cad):
-    """Ce que les effectifs prévus PEUVENT faire sur la journée (hors pause)."""
-    return sum(st.session_state.grid[poste][str(h)] * cad for h in HEURES if h != PAUSE)
-
-
-with camembert_col:
-    cibles = {
-        "picking": (capacite("picking", CAD_PICK), NB_MULTI, C_PICK),
-        "multi": (capacite("multi", CAD_MULTI), NB_MULTI, C_MULTI),
-        "bulk": (capacite("bulk", CAD_BULK), NB_BULK, C_BULK),
-        "pal": (capacite("pal", CAD_PAL), NB_CMD, C_PAL),
-    }
-    html_c = ("<div style='height:35px;line-height:35px;font-weight:bold;font-size:0.8em;color:"
-              f"{VERT_ZIGGY};white-space:nowrap;'>Capacité / à faire</div>")
-    for p in POSTES:
-        if p in cibles:
-            html_c += camembert_html(*cibles[p])
-        else:
-            html_c += "<div style='height:35px;'></div>"
-    st.markdown(f"<div style='margin-top:1px;'>{html_c}</div>", unsafe_allow_html=True)
 
 # ==========================================================
 # 5. GRAPHIQUES
