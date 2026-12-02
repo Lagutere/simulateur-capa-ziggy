@@ -365,7 +365,7 @@ col_cfg = {
     )
     for h in HEURES
 }
-grille_col, camembert_col = st.columns([6, 1.25])
+grille_col, camembert_col = st.columns([6, 1.5])
 with grille_col:
     st.data_editor(
         grid_df(),
@@ -502,32 +502,47 @@ NB_INTERIM = max(interim_volume, interim_pic)
 # 3 bis. CAMEMBERTS "RÉALISÉ / À FAIRE" À DROITE DE LA GRILLE
 # (une ligne par poste, alignée sur les lignes de la grille)
 # ==========================================================
-def camembert_html(fait, cible, couleur_poste):
+TOLERANCE_TROP = 0.05  # au-delà de +5 % de capacité, on considère qu'il y a trop de monde
+
+
+def camembert_html(capa, cible, couleur_poste):
     if cible <= 0:
-        return "<div style='height:35px;line-height:35px;color:#999;font-size:0.8em;'>rien à faire</div>"
-    pct = max(0.0, min(100.0, fait / cible * 100))
-    ok = fait >= cible - 0.5
-    coul = VERT_OK if ok else ROUGE
-    txt = f"{fmt_n(min(fait, cible))} / {fmt_n(cible)}"
+        coul = ROUGE if capa > 0.5 else "#999"
+        return (f"<div style='height:35px;line-height:35px;color:{coul};font-size:0.8em;'>"
+                f"{'trop : rien à faire' if capa > 0.5 else 'rien à faire'}</div>")
+    pct = max(0.0, min(100.0, capa / cible * 100))
+    if capa < cible - 0.5:
+        coul, etat, txt_coul = ROUGE, "▼ manque", ROUGE
+    elif capa > cible * (1 + TOLERANCE_TROP):
+        coul, etat, txt_coul = VERT_OK, "▲ trop", ROUGE
+    else:
+        coul, etat, txt_coul = VERT_OK, "✅", VERT_OK
+    capa_txt = f"<span style='color:{txt_coul};'>{fmt_n(capa)}</span>"
     return (
-        f"<div title='{pct:.0f} % réalisé' style='height:35px;display:flex;align-items:center;gap:6px;'>"
+        f"<div title='Capacité des effectifs : {fmt_n(capa)} colis pour {fmt_n(cible)} à faire' "
+        f"style='height:35px;display:flex;align-items:center;gap:6px;'>"
         f"<div style='width:26px;height:26px;border-radius:50%;flex:0 0 26px;"
         f"background:conic-gradient({coul} {pct:.1f}%, #e6e6e6 0);"
         f"box-shadow:0 0 0 2px {couleur_poste};'></div>"
-        f"<span style='font-weight:bold;font-size:0.82em;color:{coul};white-space:nowrap;'>"
-        f"{'✅ ' if ok else ''}{txt}</span></div>"
+        f"<span style='font-weight:bold;font-size:0.82em;color:#333;white-space:nowrap;'>"
+        f"{capa_txt} / {fmt_n(cible)} <span style='color:{txt_coul};'>{etat}</span></span></div>"
     )
+
+
+def capacite(poste, cad):
+    """Ce que les effectifs prévus PEUVENT faire sur la journée (hors pause)."""
+    return sum(st.session_state.grid[poste][str(h)] * cad for h in HEURES if h != PAUSE)
 
 
 with camembert_col:
     cibles = {
-        "picking": (tot["cum_pick"], NB_MULTI, C_PICK),
-        "multi": (tot["cum_m"], NB_MULTI, C_MULTI),
-        "bulk": (tot["cum_b"], NB_BULK, C_BULK),
-        "pal": (tot["cum_pal"], NB_CMD, C_PAL),
+        "picking": (capacite("picking", CAD_PICK), NB_MULTI, C_PICK),
+        "multi": (capacite("multi", CAD_MULTI), NB_MULTI, C_MULTI),
+        "bulk": (capacite("bulk", CAD_BULK), NB_BULK, C_BULK),
+        "pal": (capacite("pal", CAD_PAL), NB_CMD, C_PAL),
     }
     html_c = ("<div style='height:35px;line-height:35px;font-weight:bold;font-size:0.8em;color:"
-              f"{VERT_ZIGGY};white-space:nowrap;'>Réalisé / à faire</div>")
+              f"{VERT_ZIGGY};white-space:nowrap;'>Capacité / à faire</div>")
     for p in POSTES:
         if p in cibles:
             html_c += camembert_html(*cibles[p])
