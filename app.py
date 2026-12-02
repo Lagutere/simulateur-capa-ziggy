@@ -210,6 +210,7 @@ st.markdown(f"""
     .grid-head {{ background: {VERT_ZIGGY}; color: white; font-weight: bold; font-size: 0.78em; text-align: center;
                   padding: 6px 2px; border-radius: 5px; white-space: nowrap; overflow: hidden; }}
     .grid-cell {{ height: 40px; display: flex; align-items: center; font-size: 0.92em; color: #222; }}
+    .side-rapide .grid-cell {{ height: 30px; }}
     .grid-poste {{ font-weight: bold; color: {VERT_ZIGGY}; white-space: nowrap; font-size: 0.88em; }}
     </style>
 """, unsafe_allow_html=True)
@@ -424,38 +425,99 @@ for p in POSTES:
                    f".st-key-{k} input {{ color: {fg} !important; -webkit-text-fill-color: {fg} !important; }}")
 st.markdown("<style>" + "\n".join(css) + "</style>", unsafe_allow_html=True)
 
-largeurs = [1.9] + [1] * len(HEURES) + [1.1, 1.9]
-with st.container(key="grille"):
-    # En-tête
-    cols = st.columns(largeurs, gap="small")
-    cols[0].markdown("<div class='grid-head' style='text-align:left;'>Poste</div>", unsafe_allow_html=True)
-    for c, h in zip(cols[1:], HEURES):
-        c.markdown(f"<div class='grid-head'>{'⏸️ ' if h == PAUSE else ''}{lbl_heure(h)}</div>", unsafe_allow_html=True)
-    cols[-2].markdown("<div class='grid-head'>Σ pers.·h</div>", unsafe_allow_html=True)
-    cols[-1].markdown("<div class='grid-head'>Capacité / à faire</div>", unsafe_allow_html=True)
+st.toggle("✏️ Mode saisie rapide : tirer une valeur vers la droite ou la gauche, copier-coller (comme dans Excel)",
+          key="mode_rapide",
+          help="Activé : tableau type Excel. Cliquez sur une case, puis tirez le petit carré en bas à droite de la case "
+               "pour recopier la valeur. Désactivé : tableau visuel avec les barres de données.")
+mode_rapide = st.session_state.get("mode_rapide", False)
 
-    # Une ligne par poste
-    for p in POSTES:
+if not mode_rapide:
+    largeurs = [1.9] + [1] * len(HEURES) + [1.1, 1.9]
+    with st.container(key="grille"):
+        # En-tête
         cols = st.columns(largeurs, gap="small")
-        cols[0].markdown(f"<div class='grid-cell grid-poste'>{POSTES_LABELS[p]}</div>", unsafe_allow_html=True)
+        cols[0].markdown("<div class='grid-head' style='text-align:left;'>Poste</div>", unsafe_allow_html=True)
         for c, h in zip(cols[1:], HEURES):
-            k = f"cell_{v}_{p}_{h}"
-            c.number_input(lbl_heure(h), min_value=0.0, step=0.5, format="%.1f", value=float(g[p][str(h)]),
-                           key=k, label_visibility="collapsed", disabled=(h == PAUSE),
-                           on_change=on_cell_change, args=(p, h, k))
-        cols[-2].markdown(barre_html(tot_poste[p], vmax_tot, COUL_LEGER[p]), unsafe_allow_html=True)
-        if p in cibles:
-            cols[-1].markdown(camembert_html(capa[p], cibles[p], COUL_POSTE[p]), unsafe_allow_html=True)
+            c.markdown(f"<div class='grid-head'>{'⏸️ ' if h == PAUSE else ''}{lbl_heure(h)}</div>", unsafe_allow_html=True)
+        cols[-2].markdown("<div class='grid-head'>Σ pers.·h</div>", unsafe_allow_html=True)
+        cols[-1].markdown("<div class='grid-head'>Capacité / à faire</div>", unsafe_allow_html=True)
 
-    # Ligne total personnes
-    tot_h = {h: sum(g[p][str(h)] for p in POSTES) for h in HEURES}
-    vmax_h = max(list(tot_h.values()) + [1])
-    cols = st.columns(largeurs, gap="small")
-    cols[0].markdown("<div class='grid-cell grid-poste'>Σ Total personnes</div>", unsafe_allow_html=True)
-    for c, h in zip(cols[1:], HEURES):
-        c.markdown(barre_html(0 if h == PAUSE else tot_h[h], vmax_h, "#dfe8e2"), unsafe_allow_html=True)
-    cols[-2].markdown(barre_html(sum(tot_poste.values()), sum(tot_poste.values()) or 1, "#dfe8e2"),
-                      unsafe_allow_html=True)
+        # Une ligne par poste
+        for p in POSTES:
+            cols = st.columns(largeurs, gap="small")
+            cols[0].markdown(f"<div class='grid-cell grid-poste'>{POSTES_LABELS[p]}</div>", unsafe_allow_html=True)
+            for c, h in zip(cols[1:], HEURES):
+                k = f"cell_{v}_{p}_{h}"
+                c.number_input(lbl_heure(h), min_value=0.0, step=0.5, format="%.1f", value=float(g[p][str(h)]),
+                               key=k, label_visibility="collapsed", disabled=(h == PAUSE),
+                               on_change=on_cell_change, args=(p, h, k))
+            cols[-2].markdown(barre_html(tot_poste[p], vmax_tot, COUL_LEGER[p]), unsafe_allow_html=True)
+            if p in cibles:
+                cols[-1].markdown(camembert_html(capa[p], cibles[p], COUL_POSTE[p]), unsafe_allow_html=True)
+
+        # Ligne total personnes
+        tot_h = {h: sum(g[p][str(h)] for p in POSTES) for h in HEURES}
+        vmax_h = max(list(tot_h.values()) + [1])
+        cols = st.columns(largeurs, gap="small")
+        cols[0].markdown("<div class='grid-cell grid-poste'>Σ Total personnes</div>", unsafe_allow_html=True)
+        for c, h in zip(cols[1:], HEURES):
+            c.markdown(barre_html(0 if h == PAUSE else tot_h[h], vmax_h, "#dfe8e2"), unsafe_allow_html=True)
+        cols[-2].markdown(barre_html(sum(tot_poste.values()), sum(tot_poste.values()) or 1, "#dfe8e2"),
+                          unsafe_allow_html=True)
+else:
+    # --- MODE SAISIE RAPIDE : tableau type Excel (poignée de recopie, copier-coller) ---
+    def grid_df():
+        return pd.DataFrame(
+            {lbl_heure(h): [g[p][str(h)] for p in POSTES] for h in HEURES},
+            index=[POSTES_LABELS[p] for p in POSTES],
+        )
+
+    def on_grid_edit():
+        key = f"grid_editor_{st.session_state.grid_version}"
+        edits = st.session_state.get(key, {}).get("edited_rows", {})
+        for row_idx, changes in edits.items():
+            poste = POSTES[int(row_idx)]
+            for col, val in changes.items():
+                h = int(str(col).split("h")[0])
+                try:
+                    st.session_state.grid[poste][str(h)] = max(0.0, float(val or 0))
+                except (TypeError, ValueError):
+                    pass
+        st.session_state.grid_version += 1
+
+    ed_col, side_col = st.columns([6, 1.7])
+    with ed_col:
+        st.data_editor(
+            grid_df(),
+            key=f"grid_editor_{v}",
+            column_config={
+                lbl_heure(h): st.column_config.NumberColumn(
+                    label=(f"⏸️ {lbl_heure(h)}" if h == PAUSE else lbl_heure(h)),
+                    min_value=0.0, step=0.1, format="%.1f", width=68)
+                for h in HEURES
+            },
+            on_change=on_grid_edit,
+            width="stretch",
+        )
+        tot_h = {h: sum(g[p][str(h)] for p in POSTES) for h in HEURES}
+        st.dataframe(
+            pd.DataFrame({lbl_heure(h): [0 if h == PAUSE else tot_h[h]] for h in HEURES}, index=["Σ Total personnes"]),
+            column_config={lbl_heure(h): st.column_config.NumberColumn(
+                label=(f"⏸️ {lbl_heure(h)}" if h == PAUSE else lbl_heure(h)), format="%.1f", width=68)
+                for h in HEURES},
+            width="stretch",
+        )
+    with side_col:
+        # Colonne de droite alignée sur les lignes du tableau (35 px par ligne)
+        html_s = ("<div style='height:35px;display:flex;align-items:center;gap:8px;font-weight:bold;"
+                  f"font-size:0.78em;color:{VERT_ZIGGY};'><div style='width:70px;'>Σ pers.·h</div>"
+                  "<div>Capacité / à faire</div></div>")
+        for p in POSTES:
+            bar = barre_html(tot_poste[p], vmax_tot, COUL_LEGER[p])
+            pie = camembert_html(capa[p], cibles[p], COUL_POSTE[p]) if p in cibles else ""
+            html_s += (f"<div style='height:35px;display:flex;align-items:center;gap:8px;'>"
+                       f"<div style='width:70px;height:30px;'>{bar}</div><div>{pie}</div></div>")
+        st.markdown(f"<div class='side-rapide' style='margin-top:1px;'>{html_s}</div>", unsafe_allow_html=True)
 
 
 # ==========================================================
