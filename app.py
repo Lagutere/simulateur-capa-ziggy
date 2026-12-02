@@ -202,9 +202,6 @@ st.markdown(f"""
     .small-note {{ color: #666; font-size: 0.85em; text-align: center; margin: 0; }}
     h2, h3 {{ color: {VERT_ZIGGY} !important; font-family: 'Helvetica Neue', sans-serif; }}
     .stButton>button {{ background-color: {VERT_ZIGGY}; color: white; border-radius: 8px; }}
-    table.reco {{ border-collapse: separate; border-spacing: 3px; width: 100%; font-family: sans-serif; }}
-    table.reco th {{ background: {VERT_ZIGGY}; color: white; padding: 6px 4px; border-radius: 4px; font-size: 0.85em; }}
-    table.reco td {{ text-align: center; padding: 4px 2px; border-radius: 4px; font-size: 0.9em; }}
     .st-key-grille [data-testid="stNumberInput"] button {{ display: none; }}
     .st-key-grille [data-testid="stVerticalBlock"] {{ gap: 0.25rem; }}
     .st-key-grille [data-testid="stHorizontalBlock"] {{ align-items: center; }}
@@ -214,11 +211,6 @@ st.markdown(f"""
                   padding: 6px 2px; border-radius: 5px; white-space: nowrap; overflow: hidden; }}
     .grid-cell {{ height: 40px; display: flex; align-items: center; font-size: 0.92em; color: #222; }}
     .grid-poste {{ font-weight: bold; color: {VERT_ZIGGY}; white-space: nowrap; font-size: 0.88em; }}
-    table.vis {{ border-collapse: collapse; width: 100%; font-family: sans-serif; margin: 6px 0 10px 0; }}
-    table.vis th {{ background: #f1f5f2; color: {VERT_ZIGGY}; padding: 5px 4px; font-size: 0.8em; border-bottom: 2px solid #dfe8e2; }}
-    table.vis td {{ text-align: right; padding: 5px 8px; font-size: 0.88em; border-bottom: 1px solid #f0f0f0; border-left: 1px solid #f5f5f5; }}
-    table.vis td.poste {{ text-align: left; font-weight: bold; color: {VERT_ZIGGY}; white-space: nowrap; background: #fafcfa; }}
-    table.reco td.poste {{ text-align: left; font-weight: bold; color: {VERT_ZIGGY}; background: #f1f5f2; padding-left: 8px; white-space: nowrap; }}
     </style>
 """, unsafe_allow_html=True)
 
@@ -774,90 +766,47 @@ with st.expander(f"🚨 Alertes ({len(alertes)})", expanded=bool(alertes)):
         (st.error if niveau == "error" else st.warning)(txt)
 
 # ==========================================================
-# 7. RECOMMANDATION HEURE PAR HEURE
+# 7. TAUX D'OCCUPATION DES POSTES (donuts)
+# Part occupée dans la couleur du poste, temps inoccupé en rouge foncé
 # ==========================================================
-st.markdown('<div class="title-highlight">🧠 Recommandation d\'effectif heure par heure</div>', unsafe_allow_html=True)
-st.caption("Dans chaque case : **effectif prévu** (gros) et **effectif conseillé** (petit). "
-           "🟥 manque de monde · 🟧 trop de monde (personnes inoccupées) · 🟩 bien dimensionné. "
-           "Picking = ce qu'il faut pour alimenter les packers · Packing = personnes réellement utiles · "
-           "Palettisation = ce qu'il faut pour absorber la sortie packing.")
+st.markdown('<div class="title-highlight">⏱️ Taux d\'occupation des postes sur la journée</div>', unsafe_allow_html=True)
+st.caption("Part du temps où les personnes prévues travaillent vraiment (colis produits ÷ capacité des effectifs). "
+           "Le rouge foncé correspond au temps inoccupé (attente ou trop de monde).")
 
-POSTES_RECO = ["picking", "multi", "bulk", "pal"]
-html = "<table class='reco'><tr><th>Poste</th>" + "".join(
-    f"<th>{'⏸️ ' if r['pause'] else ''}{lbl_heure(r['h'])}</th>" for r in rows) + "</tr>"
-for p in POSTES_RECO:
-    html += f"<tr><td class='poste'>{POSTES_LABELS[p]}</td>"
-    for r in rows:
-        prevu, conseil = r["etp"][p], r["reco"][p]
-        if r["pause"]:
-            html += "<td style='background:#eeeeee;color:#999;'>pause</td>"
-            continue
-        if conseil > prevu + 0.05:
-            bg, fg, ic = "#ffebee", ROUGE, f"▲ +{fmt_n(conseil - prevu, 1)}"
-        elif prevu > conseil + 0.5:
-            bg, fg, ic = "#fff3e0", "#b45309", f"▼ {fmt_n(conseil - prevu, 1)}"
-        else:
-            bg, fg, ic = "#e8f5e9", VERT_OK, "✓"
-        html += (f"<td style='background:{bg};'><b style='font-size:1.15em;'>{fmt_n(prevu, 1)}</b><br>"
-                 f"<span style='color:{fg};font-size:0.8em;'>conseil {fmt_n(conseil, 1)} {ic}</span></td>")
-    html += "</tr>"
-html += "<tr><td class='poste'>Σ ETP (avec GE/CE/Resp.)</td>"
-for r in rows:
-    tot_prevu = sum(r["etp"].values())
-    tot_conseil = sum(r["reco"].values()) + r["etp"]["ge"] + r["etp"]["ce"] + r["etp"]["resp"]
-    if r["pause"]:
-        html += f"<td style='background:#eeeeee;color:#666;'><b>{fmt_n(tot_prevu, 1)}</b></td>"
-    else:
-        html += (f"<td style='background:#f1f5f2;'><b style='font-size:1.15em;color:{VERT_ZIGGY};'>{fmt_n(tot_prevu, 1)}</b>"
-                 f"<br><span style='font-size:0.8em;color:#555;'>conseil {fmt_n(tot_conseil, 1)}</span></td>")
-html += "</tr></table>"
-st.markdown(html, unsafe_allow_html=True)
 
-# --- Taux d'occupation sur la journée ---
 def occupation(prod_key, poste, cad):
     cap = sum(r["etp"][poste] * cad for r in rows if not r["pause"])
     prod = sum(r[prod_key] for r in rows)
-    return prod / cap * 100 if cap else 0
+    return min(100.0, prod / cap * 100) if cap else None
+
+
+def donut(titre, pct, couleur):
+    with st.container(border=True):
+        header(titre)
+        if pct is None:
+            st.markdown("<p class='small-note' style='padding:40px 0;'>Personne de prévu sur ce poste</p>",
+                        unsafe_allow_html=True)
+            return
+        fig_d = go.Figure(go.Pie(
+            values=[pct, 100 - pct], labels=["Occupé", "Inoccupé"], hole=0.62, sort=False,
+            direction="clockwise", rotation=0, marker=dict(colors=[couleur, ROUGE], line=dict(color="white", width=2)),
+            textinfo="none", hovertemplate="%{label} : %{value:.0f} %<extra></extra>"))
+        fig_d.update_layout(
+            height=200, margin=dict(t=5, b=5, l=5, r=5), showlegend=False, paper_bgcolor="white",
+            annotations=[dict(text=f"<b>{pct:.0f} %</b>", x=0.5, y=0.5, showarrow=False,
+                              font=dict(size=24, color="#222"))])
+        st.plotly_chart(fig_d, width="stretch")
 
 
 o1, o2, o3, o4 = st.columns(4)
-o1.metric("Occupation picking", f"{occupation('pick', 'picking', CAD_PICK):.0f} %")
-o2.metric("Occupation packing multi", f"{occupation('pack_m', 'multi', CAD_MULTI):.0f} %")
-o3.metric("Occupation bulk", f"{occupation('pack_b', 'bulk', CAD_BULK):.0f} %")
-o4.metric("Occupation palettisation", f"{occupation('pal', 'pal', CAD_PAL):.0f} %")
-
-
-# --- Appliquer la recommandation ---
-def appliquer_reco():
-    st.session_state.grid_backup = json.loads(json.dumps(st.session_state.grid))
-    g = st.session_state.grid
-
-    def passe(postes, n):
-        for _ in range(n):
-            rws, _, _ = simulate(g)
-            for r in rws:
-                if not r["pause"]:
-                    for p in postes:
-                        g[p][str(r["h"])] = r["reco"][p]
-
-    passe(["picking", "pal"], 8)       # 1) alimenter les packers prévus + absorber leur sortie
-    passe(["multi", "bulk"], 1)        # 2) retirer les packers inoccupés (travail terminé)
-    passe(["picking", "pal"], 4)       # 3) réajuster picking et palettisation
-    st.session_state.grid_version += 1
-
-
-def annuler_reco():
-    if "grid_backup" in st.session_state:
-        st.session_state.grid = st.session_state.pop("grid_backup")
-        st.session_state.grid_version += 1
-
-
-b1, b2, _ = st.columns([1.3, 1, 2])
-b1.button("✨ Appliquer les effectifs conseillés", on_click=appliquer_reco, width="stretch",
-          help="Remplace picking, packing et palettisation par les valeurs conseillées. "
-               "Les packers prévus servent de base : ajoutez-en si l'objectif n'est pas atteint.")
-b2.button("↩️ Annuler", on_click=annuler_reco, disabled="grid_backup" not in st.session_state,
-          width="stretch")
+with o1:
+    donut("🛒 Picking", occupation("pick", "picking", CAD_PICK), C_PICK)
+with o2:
+    donut("📦 Packing multi", occupation("pack_m", "multi", CAD_MULTI), C_MULTI)
+with o3:
+    donut("🛍️ Bulk", occupation("pack_b", "bulk", CAD_BULK), C_BULK)
+with o4:
+    donut("🧱 Palettisation", occupation("pal", "pal", CAD_PAL), C_PAL)
 
 # --- Détail chiffré (vue tableau) ---
 with st.expander("🔎 Détail chiffré heure par heure"):
