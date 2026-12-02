@@ -365,20 +365,22 @@ col_cfg = {
     )
     for h in HEURES
 }
-st.data_editor(
-    grid_df(),
-    key=f"grid_editor_{st.session_state.grid_version}",
-    column_config=col_cfg,
-    on_change=on_grid_edit,
-    width="stretch",
-)
-_g = st.session_state.grid
-st.dataframe(
-    pd.DataFrame({lbl_heure(h): [sum(_g[p][str(h)] for p in POSTES)] for h in HEURES}, index=["Σ Total personnes"]),
-    column_config={lbl_heure(h): st.column_config.NumberColumn(
-        label=(f"⏸️ {lbl_heure(h)}" if h == PAUSE else lbl_heure(h)), format="%.1f", width="small") for h in HEURES},
-    width="stretch",
-)
+grille_col, camembert_col = st.columns([6, 1.25])
+with grille_col:
+    st.data_editor(
+        grid_df(),
+        key=f"grid_editor_{st.session_state.grid_version}",
+        column_config=col_cfg,
+        on_change=on_grid_edit,
+        width="stretch",
+    )
+    _g = st.session_state.grid
+    st.dataframe(
+        pd.DataFrame({lbl_heure(h): [sum(_g[p][str(h)] for p in POSTES)] for h in HEURES}, index=["Σ Total personnes"]),
+        column_config={lbl_heure(h): st.column_config.NumberColumn(
+            label=(f"⏸️ {lbl_heure(h)}" if h == PAUSE else lbl_heure(h)), format="%.1f", width="small") for h in HEURES},
+        width="stretch",
+    )
 
 # ==========================================================
 # 3. SIMULATION
@@ -497,68 +499,41 @@ interim_pic = math.ceil(max(renfort_par_heure.values(), default=0) - 1e-6) if re
 NB_INTERIM = max(interim_volume, interim_pic)
 
 # ==========================================================
-# 4. RÉSULTATS : INDICATEURS CLÉS
+# 3 bis. CAMEMBERTS "RÉALISÉ / À FAIRE" À DROITE DE LA GRILLE
+# (une ligne par poste, alignée sur les lignes de la grille)
 # ==========================================================
-st.markdown('<div class="title-highlight">📊 Résultat de la journée</div>', unsafe_allow_html=True)
-
-k1, k2, k3, k4, k5 = st.columns([1.4, 1, 1, 1, 1])
-atteint = NB_CMD > 0 and cum_pack_fin >= NB_CMD - 0.5
-with k1:
-    with st.container(border=True):
-        header("🎯 Objectif du jour (colis packés)")
-        coul = VERT_OK if atteint else ROUGE
-        pct = cum_pack_fin / NB_CMD * 100 if NB_CMD else 0
-        vmax = max(NB_CMD, cum_pack_fin, 1) * 1.1
-        fig_g = go.Figure(go.Indicator(
-            mode="gauge+number", value=cum_pack_fin,
-            number={"valueformat": ",.0f", "font": {"color": coul, "size": 26}},
-            title={"text": f"<span style='font-size:12px;color:gray;'>{pct:.0f} % de l'objectif ({fmt_n(NB_CMD)})</span>"},
-            gauge={
-                "axis": {"range": [0, vmax], "tickwidth": 1, "tickcolor": "gray"},
-                "bar": {"color": coul}, "bgcolor": "white",
-                "steps": [{"range": [0, NB_CMD], "color": "#ffebee"}, {"range": [NB_CMD, vmax], "color": "#e8f5e9"}],
-                "threshold": {"line": {"color": VIOLET_OBJ, "width": 4}, "thickness": 0.8, "value": NB_CMD},
-            },
-        ))
-        fig_g.update_layout(height=150, margin=dict(t=30, b=0, l=30, r=40), separators=", ")
-        st.plotly_chart(fig_g, width="stretch")
+def camembert_html(fait, cible, couleur_poste):
+    if cible <= 0:
+        return "<div style='height:35px;line-height:35px;color:#999;font-size:0.8em;'>rien à faire</div>"
+    pct = max(0.0, min(100.0, fait / cible * 100))
+    ok = fait >= cible - 0.5
+    coul = VERT_OK if ok else ROUGE
+    txt = f"{fmt_n(min(fait, cible))} / {fmt_n(cible)}"
+    return (
+        f"<div title='{pct:.0f} % réalisé' style='height:35px;display:flex;align-items:center;gap:6px;'>"
+        f"<div style='width:26px;height:26px;border-radius:50%;flex:0 0 26px;"
+        f"background:conic-gradient({coul} {pct:.1f}%, #e6e6e6 0);"
+        f"box-shadow:0 0 0 2px {couleur_poste};'></div>"
+        f"<span style='font-weight:bold;font-size:0.82em;color:{coul};white-space:nowrap;'>"
+        f"{'✅ ' if ok else ''}{txt}</span></div>"
+    )
 
 
-def kpi_fin(col, titre, val, total_fait, total_cible, couleur, note=""):
-    with col:
-        with st.container(border=True):
-            header(titre, couleur)
-            if val is not None:
-                st.markdown(f"<p class='big-num' style='color:{VERT_OK};'>✅ {fmt_heure(val)}</p>"
-                            f"<p class='small-note'>heure estimée de fin</p>", unsafe_allow_html=True)
-            else:
-                reste = max(0, total_cible - total_fait)
-                st.markdown(f"<p class='big-num' style='color:{ROUGE};'>❌ Non fini</p>"
-                            f"<p class='small-note'>reste {fmt_n(reste)} colis à {HEURE_FIN}h</p>", unsafe_allow_html=True)
-            if total_cible > 0:
-                pct_k = min(100.0, total_fait / total_cible * 100)
-                st.markdown(
-                    f"<div style='background:#eeeeee;border-radius:4px;height:10px;margin:6px 0 2px 0;'>"
-                    f"<div style='background:{couleur};width:{pct_k:.0f}%;height:10px;border-radius:4px;'></div></div>"
-                    f"<p class='small-note'>{fmt_n(min(total_fait, total_cible))} / {fmt_n(total_cible)} {note}</p>",
-                    unsafe_allow_html=True)
-
-
-def note_fin(nom, v):
-    return f"{nom} {fmt_heure(v)}" if v is not None else f"{nom} non fini"
-
-
-kpi_fin(k2, "🛒 Fin du picking (multi)", fin["pick"], tot["cum_pick"], tot["to_pick"], C_PICK, "colis multi pickés")
-kpi_fin(k3, "📦 Fin du packing", fin["pack"], cum_pack_fin, NB_CMD, C_BULK,
-        f"packés<br>{note_fin('multi', fin['multi'])} · {note_fin('bulk', fin['bulk'])}")
-kpi_fin(k4, "🧱 Fin palettisation", fin["pal"], tot["cum_pal"], NB_CMD, C_PAL, "palettisés")
-with k5:
-    with st.container(border=True):
-        bg = ROUGE if NB_INTERIM > 0 else VERT_ZIGGY
-        header("🧑‍🔧 Intérimaires conseillés", bg)
-        st.markdown(f"<p class='big-num' style='color:{bg};'>{NB_INTERIM}</p>"
-                    f"<p class='small-note'>{'renfort extérieur à prévoir' if NB_INTERIM else 'équipe suffisante'}</p>",
-                    unsafe_allow_html=True)
+with camembert_col:
+    cibles = {
+        "picking": (tot["cum_pick"], NB_MULTI, C_PICK),
+        "multi": (tot["cum_m"], NB_MULTI, C_MULTI),
+        "bulk": (tot["cum_b"], NB_BULK, C_BULK),
+        "pal": (tot["cum_pal"], NB_CMD, C_PAL),
+    }
+    html_c = ("<div style='height:35px;line-height:35px;font-weight:bold;font-size:0.8em;color:"
+              f"{VERT_ZIGGY};white-space:nowrap;'>Réalisé / à faire</div>")
+    for p in POSTES:
+        if p in cibles:
+            html_c += camembert_html(*cibles[p])
+        else:
+            html_c += "<div style='height:35px;'></div>"
+    st.markdown(f"<div style='margin-top:1px;'>{html_c}</div>", unsafe_allow_html=True)
 
 # ==========================================================
 # 5. GRAPHIQUES
@@ -651,6 +626,70 @@ with g2:
             yaxis=dict(gridcolor="#eeeeee", title="colis"), xaxis=dict(showgrid=False),
         )
         st.plotly_chart(fig2, width="stretch")
+
+# ==========================================================
+# 4. RÉSULTATS : INDICATEURS CLÉS
+# ==========================================================
+st.markdown('<div class="title-highlight">📊 Résultat de la journée</div>', unsafe_allow_html=True)
+
+k1, k2, k3, k4, k5 = st.columns([1.4, 1, 1, 1, 1])
+atteint = NB_CMD > 0 and cum_pack_fin >= NB_CMD - 0.5
+with k1:
+    with st.container(border=True):
+        header("🎯 Objectif du jour (colis packés)")
+        coul = VERT_OK if atteint else ROUGE
+        pct = cum_pack_fin / NB_CMD * 100 if NB_CMD else 0
+        vmax = max(NB_CMD, cum_pack_fin, 1) * 1.1
+        fig_g = go.Figure(go.Indicator(
+            mode="gauge+number", value=cum_pack_fin,
+            number={"valueformat": ",.0f", "font": {"color": coul, "size": 26}},
+            title={"text": f"<span style='font-size:12px;color:gray;'>{pct:.0f} % de l'objectif ({fmt_n(NB_CMD)})</span>"},
+            gauge={
+                "axis": {"range": [0, vmax], "tickwidth": 1, "tickcolor": "gray"},
+                "bar": {"color": coul}, "bgcolor": "white",
+                "steps": [{"range": [0, NB_CMD], "color": "#ffebee"}, {"range": [NB_CMD, vmax], "color": "#e8f5e9"}],
+                "threshold": {"line": {"color": VIOLET_OBJ, "width": 4}, "thickness": 0.8, "value": NB_CMD},
+            },
+        ))
+        fig_g.update_layout(height=150, margin=dict(t=30, b=0, l=30, r=40), separators=", ")
+        st.plotly_chart(fig_g, width="stretch")
+
+
+def kpi_fin(col, titre, val, total_fait, total_cible, couleur, note=""):
+    with col:
+        with st.container(border=True):
+            header(titre, couleur)
+            if val is not None:
+                st.markdown(f"<p class='big-num' style='color:{VERT_OK};'>✅ {fmt_heure(val)}</p>"
+                            f"<p class='small-note'>heure estimée de fin</p>", unsafe_allow_html=True)
+            else:
+                reste = max(0, total_cible - total_fait)
+                st.markdown(f"<p class='big-num' style='color:{ROUGE};'>❌ Non fini</p>"
+                            f"<p class='small-note'>reste {fmt_n(reste)} colis à {HEURE_FIN}h</p>", unsafe_allow_html=True)
+            if total_cible > 0:
+                pct_k = min(100.0, total_fait / total_cible * 100)
+                st.markdown(
+                    f"<div style='background:#eeeeee;border-radius:4px;height:10px;margin:6px 0 2px 0;'>"
+                    f"<div style='background:{couleur};width:{pct_k:.0f}%;height:10px;border-radius:4px;'></div></div>"
+                    f"<p class='small-note'>{fmt_n(min(total_fait, total_cible))} / {fmt_n(total_cible)} {note}</p>",
+                    unsafe_allow_html=True)
+
+
+def note_fin(nom, v):
+    return f"{nom} {fmt_heure(v)}" if v is not None else f"{nom} non fini"
+
+
+kpi_fin(k2, "🛒 Fin du picking (multi)", fin["pick"], tot["cum_pick"], tot["to_pick"], C_PICK, "colis multi pickés")
+kpi_fin(k3, "📦 Fin du packing", fin["pack"], cum_pack_fin, NB_CMD, C_BULK,
+        f"packés<br>{note_fin('multi', fin['multi'])} · {note_fin('bulk', fin['bulk'])}")
+kpi_fin(k4, "🧱 Fin palettisation", fin["pal"], tot["cum_pal"], NB_CMD, C_PAL, "palettisés")
+with k5:
+    with st.container(border=True):
+        bg = ROUGE if NB_INTERIM > 0 else VERT_ZIGGY
+        header("🧑‍🔧 Intérimaires conseillés", bg)
+        st.markdown(f"<p class='big-num' style='color:{bg};'>{NB_INTERIM}</p>"
+                    f"<p class='small-note'>{'renfort extérieur à prévoir' if NB_INTERIM else 'équipe suffisante'}</p>",
+                    unsafe_allow_html=True)
 
 # ==========================================================
 # 6. ALERTES
