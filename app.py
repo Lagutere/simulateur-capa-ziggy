@@ -163,12 +163,38 @@ def apply_config(cfg):
                 pass
     st.session_state.grid = g
     st.session_state.grid_version = st.session_state.get("grid_version", 0) + 1
+    # Les simulations enregistrées sont conservées (sauf si la config chargée en contient)
+    if isinstance(cfg.get("scenarios"), dict):
+        st.session_state.scenarios = cfg["scenarios"]
+    elif "scenarios" not in st.session_state:
+        st.session_state.scenarios = {}
 
 
-def current_config():
+def current_config(avec_scenarios=True):
     cfg = {k: st.session_state.get(k, v) for k, v in DEFAULTS.items()}
-    cfg["grid"] = st.session_state.grid
+    cfg["grid"] = json.loads(json.dumps(st.session_state.grid))
+    if avec_scenarios:
+        cfg["scenarios"] = st.session_state.get("scenarios", {})
     return cfg
+
+
+# --- Simulations enregistrées (versions nommées : tout l'écran + les cadences) ---
+def enregistrer_simulation(nom):
+    nom = (nom or "").strip() or f"Simulation {st.session_state.nb_cmd}"
+    st.session_state.scenarios = {**st.session_state.get("scenarios", {}), nom: current_config(avec_scenarios=False)}
+    st.session_state._msg_scenario = f"✅ « {nom} » enregistrée."
+
+
+def charger_simulation(nom):
+    sc = st.session_state.get("scenarios", {}).get(nom)
+    if sc:
+        apply_config(sc)
+        st.session_state._msg_scenario = f"↩️ « {nom} » rechargée."
+
+
+def supprimer_simulation(nom):
+    st.session_state.scenarios = {k: v for k, v in st.session_state.get("scenarios", {}).items() if k != nom}
+    st.session_state._msg_scenario = f"🗑️ « {nom} » supprimée."
 
 
 if "grid" not in st.session_state:
@@ -280,6 +306,25 @@ with st.sidebar:
     )
     st.button("♻️ Remettre les valeurs par défaut", width="stretch",
               on_click=apply_config, args=({},))
+
+    st.markdown("---")
+    st.subheader("📌 Simulations enregistrées")
+    st.caption("Enregistre tout : commandes, % bulk, type de bulk, horaires, pause, effectifs et cadences.")
+    nom_sim = st.text_input("Nom de la simulation", value=f"Simulation {st.session_state.nb_cmd}",
+                            help="Si le nom existe déjà, l'ancienne version est remplacée.")
+    st.button("💾 Enregistrer cette simulation", width="stretch", on_click=enregistrer_simulation, args=(nom_sim,))
+    if st.session_state.get("_msg_scenario"):
+        st.success(st.session_state.pop("_msg_scenario"))
+    scen = st.session_state.get("scenarios", {})
+    if not scen:
+        st.caption("Aucune simulation enregistrée pour l'instant.")
+    for i, nom in enumerate(sorted(scen)):
+        c_nom, c_load, c_del = st.columns([3, 1, 1], vertical_alignment="center")
+        c_nom.markdown(f"**{nom}**<br><span style='font-size:0.8em;color:#666;'>"
+                       f"{fmt_n(int(scen[nom].get('nb_cmd', 0)))} cdes · {scen[nom].get('pct_bulk', 0):g} % bulk</span>",
+                       unsafe_allow_html=True)
+        c_load.button("↩️", key=f"load_sc_{i}", help=f"Recharger « {nom} »", on_click=charger_simulation, args=(nom,))
+        c_del.button("🗑️", key=f"del_sc_{i}", help=f"Supprimer « {nom} »", on_click=supprimer_simulation, args=(nom,))
 
 # ==========================================================
 # 1. DONNÉES DU JOUR
