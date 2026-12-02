@@ -205,6 +205,10 @@ st.markdown(f"""
     table.reco {{ border-collapse: separate; border-spacing: 3px; width: 100%; font-family: sans-serif; }}
     table.reco th {{ background: {VERT_ZIGGY}; color: white; padding: 6px 4px; border-radius: 4px; font-size: 0.85em; }}
     table.reco td {{ text-align: center; padding: 4px 2px; border-radius: 4px; font-size: 0.9em; }}
+    table.vis {{ border-collapse: collapse; width: 100%; font-family: sans-serif; margin: 6px 0 10px 0; }}
+    table.vis th {{ background: #f1f5f2; color: {VERT_ZIGGY}; padding: 5px 4px; font-size: 0.8em; border-bottom: 2px solid #dfe8e2; }}
+    table.vis td {{ text-align: right; padding: 5px 8px; font-size: 0.88em; border-bottom: 1px solid #f0f0f0; border-left: 1px solid #f5f5f5; }}
+    table.vis td.poste {{ text-align: left; font-weight: bold; color: {VERT_ZIGGY}; white-space: nowrap; background: #fafcfa; }}
     table.reco td.poste {{ text-align: left; font-weight: bold; color: {VERT_ZIGGY}; background: #f1f5f2; padding-left: 8px; white-space: nowrap; }}
     </style>
 """, unsafe_allow_html=True)
@@ -374,13 +378,49 @@ with grille_col:
         on_change=on_grid_edit,
         width="stretch",
     )
-    _g = st.session_state.grid
-    st.dataframe(
-        pd.DataFrame({lbl_heure(h): [sum(_g[p][str(h)] for p in POSTES)] for h in HEURES}, index=["Σ Total personnes"]),
-        column_config={lbl_heure(h): st.column_config.NumberColumn(
-            label=(f"⏸️ {lbl_heure(h)}" if h == PAUSE else lbl_heure(h)), format="%.1f", width="small") for h in HEURES},
-        width="stretch",
-    )
+
+# --- Vue visuelle de la grille : barres de données proportionnelles (comme dans Excel) ---
+COUL_LEGER = {
+    "picking": "#fde6cc",   # orange très léger
+    "multi": "#d4ebf8",     # bleu ciel très léger
+    "bulk": "#c8d5ec",      # bleu foncé très léger
+    "pal": "#eadcf2",       # violet très léger
+    "ge": "#e3ece6", "ce": "#e3ece6", "resp": "#e3ece6",
+}
+
+
+def cellule_barre(v, vmax, coul, gras=False):
+    if v <= 0:
+        return "<td style='color:#d9d9d9;'>0</td>"
+    w = max(4.0, min(100.0, v / vmax * 100)) if vmax else 0
+    return (f"<td style='background:linear-gradient(90deg,{coul} {w:.0f}%,transparent {w:.0f}%);"
+            f"{'font-weight:bold;' if gras else ''}color:#222;'>{fmt_n(v, 1)}</td>")
+
+
+_g = st.session_state.grid
+hp = [h for h in HEURES]
+vmax_cell = max([_g[p][str(h)] for p in POSTES for h in hp] + [1])
+tot_poste = {p: sum(_g[p][str(h)] for h in hp if h != PAUSE) for p in POSTES}
+vmax_tot = max(list(tot_poste.values()) + [1])
+tot_h = {h: sum(_g[p][str(h)] for p in POSTES) for h in hp}
+vmax_h = max(list(tot_h.values()) + [1])
+
+vis = ("<table class='vis'><tr><th style='text-align:left;'>Vue d'ensemble</th>"
+       + "".join(f"<th>{'⏸️ ' if h == PAUSE else ''}{lbl_heure(h)}</th>" for h in hp)
+       + "<th>Σ personnes·heure</th></tr>")
+for p in POSTES:
+    vis += f"<tr><td class='poste'>{POSTES_LABELS[p]}</td>"
+    for h in hp:
+        if h == PAUSE:
+            vis += "<td style='background:#f3f3f3;color:#d9d9d9;'>pause</td>"
+        else:
+            vis += cellule_barre(_g[p][str(h)], vmax_cell, COUL_LEGER[p])
+    vis += cellule_barre(tot_poste[p], vmax_tot, COUL_LEGER[p], gras=True) + "</tr>"
+vis += "<tr><td class='poste'>Σ Total personnes</td>"
+for h in hp:
+    vis += cellule_barre(tot_h[h], vmax_h, "#dfe8e2", gras=True)
+vis += cellule_barre(sum(tot_poste.values()), sum(tot_poste.values()) or 1, "#dfe8e2", gras=True) + "</tr></table>"
+st.markdown(vis, unsafe_allow_html=True)
 
 # ==========================================================
 # 3. SIMULATION
