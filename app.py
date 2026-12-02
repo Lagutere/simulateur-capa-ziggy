@@ -20,9 +20,10 @@ VERT_ZIGGY = "#1a4d2e"
 VIOLET_OBJ = "#8b008b"
 ROUGE = "#8b0000"
 VERT_OK = "#2e7d32"
-C_PICK = "#d97706"   # picking
-C_PACK = "#2e8b57"   # packing (multi + bulk)
-C_PAL = "#3b6fb6"    # palettisation
+C_PICK = "#e67e22"   # picking : orange
+C_MULTI = "#5dade2"  # packing multi : bleu ciel
+C_BULK = "#1f4e9c"   # packing bulk : bleu foncé
+C_PAL = "#9b59b6"    # palettisation : violet
 
 # --- POSTES DE LA GRILLE ---
 POSTES = ["picking", "multi", "bulk", "pal", "ge", "ce", "resp"]
@@ -67,7 +68,6 @@ DEFAULTS = {
     "cad_bulk_decart": 114.0,
     "cad_bulk_carton": 60.0,   # à confirmer sur le terrain
     "cad_pal": 293.0,
-    "bulk_via_picking": True,
     "nb_cmd": 2000,
     "pct_bulk": 25.0,
     "bulk_type": "Sac décartonné",
@@ -254,8 +254,7 @@ with st.sidebar:
     st.number_input("🛍️ Bulk - sac en carton", min_value=1.0, step=1.0, key="cad_bulk_carton",
                     help="Cadence à confirmer sur le terrain.")
     st.number_input("🧱 Palettisation + tâches annexes", min_value=1.0, step=1.0, key="cad_pal")
-    st.checkbox("Le bulk passe aussi par le picking", key="bulk_via_picking",
-                help="Coché : le picking doit prélever les commandes multi ET bulk avant le packing.")
+    st.caption("ℹ️ Le picking ne concerne que le multi (le bulk a son propre prélèvement).")
 
     st.markdown("---")
     st.subheader("💾 Sauvegarde")
@@ -304,7 +303,7 @@ CAD_MULTI = float(st.session_state.cad_multi)
 CAD_BULK = float(st.session_state.cad_bulk_decart if st.session_state.bulk_type == "Sac décartonné"
                  else st.session_state.cad_bulk_carton)
 CAD_PAL = float(st.session_state.cad_pal)
-BULK_VIA_PICK = bool(st.session_state.bulk_via_picking)
+BULK_VIA_PICK = False  # le picking ne sert que le multi ; le bulk a son propre prélèvement
 
 with d4:
     with st.container(border=True):
@@ -373,6 +372,13 @@ st.data_editor(
     on_change=on_grid_edit,
     width="stretch",
 )
+_g = st.session_state.grid
+st.dataframe(
+    pd.DataFrame({lbl_heure(h): [sum(_g[p][str(h)] for p in POSTES)] for h in HEURES}, index=["Σ Total personnes"]),
+    column_config={lbl_heure(h): st.column_config.NumberColumn(
+        label=(f"⏸️ {lbl_heure(h)}" if h == PAUSE else lbl_heure(h)), format="%.1f", width="small") for h in HEURES},
+    width="stretch",
+)
 
 # ==========================================================
 # 3. SIMULATION
@@ -382,7 +388,7 @@ def simulate(grid):
     to_pick = NB_MULTI + (NB_BULK if BULK_VIA_PICK else 0)
     cum_pick = cum_m = cum_b = cum_pal = 0.0
     backlog = 0.0  # colis packés en attente de palettisation
-    fin = {"pick": None, "pack": None, "pal": None}
+    fin = {"pick": None, "pack": None, "pal": None, "multi": None, "bulk": None}
     rows = []
 
     def crossing(key, before, after, target, h):
@@ -391,6 +397,10 @@ def simulate(grid):
 
     if to_pick <= 0:
         fin["pick"] = HEURES[0] if HEURES else None
+    if NB_MULTI <= 0:
+        fin["multi"] = HEURES[0] if HEURES else None
+    if NB_BULK <= 0:
+        fin["bulk"] = HEURES[0] if HEURES else None
 
     for h in HEURES:
         e = {p: float(grid[p][str(h)]) for p in POSTES}
@@ -418,6 +428,8 @@ def simulate(grid):
             pack_m, pack_b = dem_m, dem_b
         bride = (dem_m + dem_b) - (pack_m + pack_b)
         b_pack = cum_m + cum_b
+        crossing("multi", cum_m, cum_m + pack_m, NB_MULTI, h)
+        crossing("bulk", cum_b, cum_b + pack_b, NB_BULK, h)
         cum_m += pack_m
         cum_b += pack_b
         crossing("pack", b_pack, cum_m + cum_b, NB_CMD, h)
@@ -449,7 +461,7 @@ def simulate(grid):
         rows.append({
             "h": h, "pause": pause, "etp": e,
             "pick": pick, "cum_pick": cum_pick,
-            "pack_m": pack_m, "pack_b": pack_b, "pack": pack_m + pack_b, "cum_pack": cum_m + cum_b,
+            "pack_m": pack_m, "pack_b": pack_b, "cum_m": cum_m, "cum_b": cum_b, "pack": pack_m + pack_b, "cum_pack": cum_m + cum_b,
             "bride": bride, "cap_pal": cap_pal, "pal": pal, "cum_pal": cum_pal, "backlog": backlog,
             "reco": reco,
         })
@@ -512,10 +524,10 @@ with k1:
         st.plotly_chart(fig_g, width="stretch")
 
 
-def kpi_fin(col, titre, val, total_fait, total_cible):
+def kpi_fin(col, titre, val, total_fait, total_cible, couleur, note=""):
     with col:
         with st.container(border=True):
-            header(titre)
+            header(titre, couleur)
             if val is not None:
                 st.markdown(f"<p class='big-num' style='color:{VERT_OK};'>✅ {fmt_heure(val)}</p>"
                             f"<p class='small-note'>heure estimée de fin</p>", unsafe_allow_html=True)
@@ -523,11 +535,23 @@ def kpi_fin(col, titre, val, total_fait, total_cible):
                 reste = max(0, total_cible - total_fait)
                 st.markdown(f"<p class='big-num' style='color:{ROUGE};'>❌ Non fini</p>"
                             f"<p class='small-note'>reste {fmt_n(reste)} colis à {HEURE_FIN}h</p>", unsafe_allow_html=True)
+            if total_cible > 0:
+                pct_k = min(100.0, total_fait / total_cible * 100)
+                st.markdown(
+                    f"<div style='background:#eeeeee;border-radius:4px;height:10px;margin:6px 0 2px 0;'>"
+                    f"<div style='background:{couleur};width:{pct_k:.0f}%;height:10px;border-radius:4px;'></div></div>"
+                    f"<p class='small-note'>{fmt_n(min(total_fait, total_cible))} / {fmt_n(total_cible)} {note}</p>",
+                    unsafe_allow_html=True)
 
 
-kpi_fin(k2, "🛒 Fin du picking", fin["pick"], tot["cum_pick"], tot["to_pick"])
-kpi_fin(k3, "📦 Fin du packing", fin["pack"], cum_pack_fin, NB_CMD)
-kpi_fin(k4, "🧱 Fin palettisation", fin["pal"], tot["cum_pal"], NB_CMD)
+def note_fin(nom, v):
+    return f"{nom} {fmt_heure(v)}" if v is not None else f"{nom} non fini"
+
+
+kpi_fin(k2, "🛒 Fin du picking (multi)", fin["pick"], tot["cum_pick"], tot["to_pick"], C_PICK, "colis multi pickés")
+kpi_fin(k3, "📦 Fin du packing", fin["pack"], cum_pack_fin, NB_CMD, C_BULK,
+        f"packés<br>{note_fin('multi', fin['multi'])} · {note_fin('bulk', fin['bulk'])}")
+kpi_fin(k4, "🧱 Fin palettisation", fin["pal"], tot["cum_pal"], NB_CMD, C_PAL, "palettisés")
 with k5:
     with st.container(border=True):
         bg = ROUGE if NB_INTERIM > 0 else VERT_ZIGGY
@@ -545,40 +569,59 @@ x_num = [HEURES[0]] + [r["h"] + 1 for r in rows]
 g1, g2 = st.columns([1.4, 1])
 with g1:
     with st.container(border=True):
-        header("📈 Cumul de la journée : pické vs packé vs palettisé")
+        header("📈 Cumul de la journée : pické vs packé (multi + bulk) vs palettisé")
+        xb = [r["h"] + 1 for r in rows]
         fig = go.Figure()
+        fig.add_trace(go.Bar(
+            x=xb, y=[r["cum_m"] for r in rows], name="Σ packés multi", marker_color=C_MULTI, width=0.6,
+            marker_line=dict(color="white", width=1), hovertemplate="%{y:,.0f} multi packés<extra></extra>"))
+        fig.add_trace(go.Bar(
+            x=xb, y=[r["cum_b"] for r in rows], name="Σ packés bulk", marker_color=C_BULK, width=0.6,
+            marker_line=dict(color="white", width=1), hovertemplate="%{y:,.0f} bulk packés<extra></extra>"))
         fig.add_trace(go.Scatter(
-            x=x_num, y=[0] + [r["cum_pick"] for r in rows], name="Σ colis pickés", mode="lines+markers",
-            line=dict(color=C_PICK, width=2, dash="dash"), marker=dict(size=8, symbol="diamond"),
+            x=x_num, y=[0] + [r["cum_pick"] for r in rows], name="Σ pickés (multi)", mode="lines+markers",
+            line=dict(color=C_PICK, width=3), marker=dict(size=9, symbol="diamond", line=dict(color="white", width=1)),
             hovertemplate="%{y:,.0f} pickés<extra></extra>"))
         fig.add_trace(go.Scatter(
-            x=x_num, y=[0] + [r["cum_pack"] for r in rows], name="Σ colis packés (multi + bulk)", mode="lines+markers",
-            line=dict(color=C_PACK, width=3), marker=dict(size=8),
-            hovertemplate="%{y:,.0f} packés<extra></extra>"))
-        fig.add_trace(go.Scatter(
-            x=x_num, y=[0] + [r["cum_pal"] for r in rows], name="Σ colis palettisés", mode="lines+markers",
-            line=dict(color=C_PAL, width=2, dash="dot"), marker=dict(size=8, symbol="square"),
+            x=x_num, y=[0] + [r["cum_pal"] for r in rows], name="Σ palettisés", mode="lines+markers",
+            line=dict(color=C_PAL, width=3, dash="dot"), marker=dict(size=8, symbol="square", line=dict(color="white", width=1)),
             hovertemplate="%{y:,.0f} palettisés<extra></extra>"))
         brides = [r for r in rows if r["bride"] > 0.5]
         if brides:
             fig.add_trace(go.Scatter(
-                x=[r["h"] + 1 for r in brides], y=[r["cum_pack"] for r in brides], mode="markers",
-                name="⚠️ Packers en attente du picking",
+                x=[r["h"] + 1 for r in brides], y=[r["cum_m"] for r in brides], mode="markers",
+                name="⚠️ Packers multi en attente du picking",
                 marker=dict(color=ROUGE, size=14, symbol="x", line=dict(color="white", width=2)),
                 hovertemplate="Picking insuffisant : %{customdata:,.0f} colis non packés<extra></extra>",
                 customdata=[r["bride"] for r in brides]))
+        # Objectifs : total du jour (violet Ziggy) et picking = volume multi (orange)
         fig.add_hline(y=NB_CMD, line=dict(color=VIOLET_OBJ, width=3),
-                      annotation_text=f"Objectif {fmt_n(NB_CMD)}", annotation_position="top left",
+                      annotation_text=f"Objectif du jour {fmt_n(NB_CMD)}", annotation_position="top left",
                       annotation_font=dict(color=VIOLET_OBJ, size=12))
-        if fin["pack"] is not None:
-            fig.add_vline(x=fin["pack"], line=dict(color=C_PACK, width=1.5, dash="dot"),
-                          annotation_text=f"Fin packing {fmt_heure(fin['pack'])}", annotation_position="bottom right",
-                          annotation_font=dict(color=VERT_ZIGGY, size=12))
+        if 0 < NB_MULTI != NB_CMD:
+            fig.add_hline(y=NB_MULTI, line=dict(color=C_PICK, width=2, dash="dash"),
+                          annotation_text=f"Objectif picking = multi {fmt_n(NB_MULTI)}", annotation_position="top left",
+                          annotation_font=dict(color="#a04000", size=12))
+        # 🎯 Cible dessinée dès que le multi / le bulk est terminé
+        decal = {}
+        for nom, key, nb, coul_c in (("Multi", "multi", NB_MULTI, C_MULTI), ("Bulk", "bulk", NB_BULK, C_BULK)):
+            v = fin[key]
+            if v is None or nb <= 0 or not xb:
+                continue
+            h_bar = min(max(int(math.ceil(v - 1e-9)), xb[0]), xb[-1])
+            top = next((r["cum_pack"] for r in rows if r["h"] + 1 == h_bar), cum_pack_fin)
+            n = decal.get(h_bar, 0)
+            decal[h_bar] = n + 1
+            fig.add_annotation(
+                x=h_bar, y=top, yshift=22 + 28 * n, showarrow=False,
+                text=f"🎯 <b>{nom} terminé {fmt_heure(v)}</b>",
+                font=dict(size=12, color="#222"), bgcolor="rgba(255,255,255,0.9)",
+                bordercolor=coul_c, borderwidth=2, borderpad=3)
         if PAUSE is not None:
             fig.add_vrect(x0=PAUSE, x1=PAUSE + 1, fillcolor="#bbbbbb", opacity=0.2, line_width=0,
                           annotation_text="pause", annotation_position="top")
         fig.update_layout(
-            height=420, plot_bgcolor="white", paper_bgcolor="white", hovermode="x unified",
+            barmode="stack", height=460, plot_bgcolor="white", paper_bgcolor="white", hovermode="x unified",
             margin=dict(t=30, b=20, l=20, r=20), separators=", ",
             legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
             xaxis=dict(tickvals=x_num, ticktext=x_lbl, showgrid=False),
@@ -591,15 +634,18 @@ with g2:
         header("🧱 La palettisation suit-elle le packing ?")
         hx = [lbl_heure(r["h"]) for r in rows]
         fig2 = go.Figure()
-        fig2.add_trace(go.Bar(x=hx, y=[r["pack"] for r in rows], name="Colis packés / h",
-                              marker_color=C_PACK, hovertemplate="%{y:,.0f} packés<extra></extra>"))
+        pm = [r["pack_m"] for r in rows]
+        fig2.add_trace(go.Bar(x=hx, y=pm, name="Packés multi / h", offsetgroup="pack",
+                              marker_color=C_MULTI, hovertemplate="%{y:,.0f} multi<extra></extra>"))
+        fig2.add_trace(go.Bar(x=hx, y=[r["pack_b"] for r in rows], base=pm, name="Packés bulk / h", offsetgroup="pack",
+                              marker_color=C_BULK, hovertemplate="%{y:,.0f} bulk<extra></extra>"))
         fig2.add_trace(go.Bar(x=hx, y=[r["cap_pal"] for r in rows], name="Capacité palettisation / h",
-                              marker_color=C_PAL, hovertemplate="capacité %{y:,.0f}<extra></extra>"))
+                              offsetgroup="pal", marker_color=C_PAL, hovertemplate="capacité %{y:,.0f}<extra></extra>"))
         fig2.add_trace(go.Scatter(x=hx, y=[r["backlog"] for r in rows], name="Colis en attente sur convoyeur",
                                   mode="lines+markers", line=dict(color=ROUGE, width=2),
                                   marker=dict(size=8), hovertemplate="%{y:,.0f} en attente<extra></extra>"))
         fig2.update_layout(
-            barmode="group", bargap=0.25, bargroupgap=0.05, height=420, plot_bgcolor="white",
+            barmode="group", bargap=0.25, bargroupgap=0.05, height=460, plot_bgcolor="white",
             paper_bgcolor="white", hovermode="x unified", margin=dict(t=30, b=20, l=20, r=20), separators=", ",
             legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
             yaxis=dict(gridcolor="#eeeeee", title="colis"), xaxis=dict(showgrid=False),
@@ -616,7 +662,7 @@ if h_bride:
                     + ", ".join(lbl_heure(r["h"]) for r in h_bride)
                     + f" : {fmt_n(sum(r['bride'] for r in h_bride))} colis n'ont pas pu être packés faute de "
                       "produits pickés (packers en attente). Ajoutez des pickers sur ces créneaux."))
-h_pal = [r for r in rows if r["backlog"] > 0.5]
+h_pal = [r for r in rows if r["backlog"] >= 10]  # on ignore quelques colis isolés
 if h_pal:
     pire = max(h_pal, key=lambda r: r["backlog"])
     alertes.append(("warning", "**La palettisation ne suit pas** sur "
@@ -742,7 +788,7 @@ with st.expander("🔎 Détail chiffré heure par heure"):
         "En attente convoyeur": [round(r["backlog"]) for r in rows],
     })
     st.dataframe(det, hide_index=True, width="stretch")
-    st.caption("Hypothèses : 1 commande = 1 colis ; à la pause, aucun poste ne produit ; "
+    st.caption("Hypothèses : 1 commande = 1 colis ; le picking ne concerne que le multi ; à la pause, aucun poste ne produit ; "
                "le packing d'une heure peut utiliser ce qui a été pické dans la même heure.")
 
 # ==========================================================
